@@ -642,7 +642,7 @@ func postReportingHandler(pgDB *gorm.DB, writeBQ securityReportBQWriter) http.Ha
 		}
 		writeCtx, cancel := ingestContext(ctx)
 		defer cancel()
-		if err := pgDB.WithContext(writeCtx).Create(&entries).Error; err != nil {
+		if err := pgDB.WithContext(writeCtx).CreateInBatches(entries, 500).Error; err != nil {
 			l.Errorw("error writing reporting to postgres", zap.Error(err), "service", service)
 			http.Error(w, "storage error", 500)
 			return
@@ -651,9 +651,11 @@ func postReportingHandler(pgDB *gorm.DB, writeBQ securityReportBQWriter) http.Ha
 		w.WriteHeader(http.StatusNoContent)
 
 		if writeBQ != nil {
-			for _, report := range reports {
-				go writeBQ(context.WithoutCancel(ctx), report)
-			}
+			go func(ctx context.Context) {
+				for _, report := range reports {
+					writeBQ(ctx, report)
+				}
+			}(context.WithoutCancel(ctx))
 		}
 	}
 }
