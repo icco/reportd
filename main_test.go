@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -616,8 +617,64 @@ func TestContentSecurityPolicy(t *testing.T) {
 			continue
 		}
 		body := strings.ReplaceAll(rr.Body.String(), "&#43;", "+")
-		if n := strings.Count(body, `<script`); n != strings.Count(body, `nonce="`+m[1]+`"`)+strings.Count(body, `<script src="https://`) {
-			t.Errorf("%s: %d script tags, not all carry the nonce or an allowed src", path, n)
+		for _, tag := range scriptTag.FindAllStringSubmatch(body, -1) {
+			if !scriptAllowed(got, m[1], tag[1]) {
+				t.Errorf("%s: script %q is not allowed by %q", path, tag[0], got)
+			}
 		}
 	}
+}
+
+var (
+	scriptTag   = regexp.MustCompile(`<script([^>]*)>`)
+	scriptNonce = regexp.MustCompile(`\snonce="([^"]+)"`)
+	scriptSrc   = regexp.MustCompile(`\ssrc="([^"]+)"`)
+)
+
+// scriptAllowed reports whether a script tag with attrs passes the script-src directive of policy.
+func scriptAllowed(policy, nonce, attrs string) bool {
+	if n := scriptNonce.FindStringSubmatch(attrs); n != nil {
+		return n[1] == nonce
+	}
+	s := scriptSrc.FindStringSubmatch(attrs)
+	if s == nil {
+		return false
+	}
+	var sources []string
+	for _, d := range strings.Split(policy, ";") {
+		if f := strings.Fields(d); len(f) > 0 && f[0] == "script-src" {
+			sources = f[1:]
+		}
+	}
+	for _, src := range sources {
+		switch {
+		case src == "'self'" && strings.HasPrefix(s[1], "/") && !strings.HasPrefix(s[1], "//"):
+			return true
+		case strings.HasPrefix(src, "https://") && hostSourceMatches(src, s[1]):
+			return true
+		}
+	}
+	return false
+}
+
+// hostSourceMatches applies CSP host-source matching: same scheme and host, and a path prefix when the source has a path.
+func hostSourceMatches(source, raw string) bool {
+	s, err := url.Parse(source)
+	if err != nil {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	if u.Scheme != s.Scheme || u.Host != s.Host {
+		return false
+	}
+	if s.Path == "" || s.Path == "/" {
+		return true
+	}
+	if strings.HasSuffix(s.Path, "/") {
+		return strings.HasPrefix(u.Path, s.Path)
+	}
+	return u.Path == s.Path
 }
