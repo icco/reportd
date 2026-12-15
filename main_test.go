@@ -622,13 +622,19 @@ func TestContentSecurityPolicy(t *testing.T) {
 				t.Errorf("%s: script %q is not allowed by %q", path, tag[0], got)
 			}
 		}
+		for _, imp := range moduleImport.FindAllStringSubmatch(body, -1) {
+			if !scriptURLAllowed(got, imp[1]) {
+				t.Errorf("%s: module import %q is not allowed by %q", path, imp[1], got)
+			}
+		}
 	}
 }
 
 var (
-	scriptTag   = regexp.MustCompile(`<script([^>]*)>`)
-	scriptNonce = regexp.MustCompile(`\snonce="([^"]+)"`)
-	scriptSrc   = regexp.MustCompile(`\ssrc="([^"]+)"`)
+	scriptTag    = regexp.MustCompile(`<script([^>]*)>`)
+	scriptNonce  = regexp.MustCompile(`\snonce="([^"]+)"`)
+	scriptSrc    = regexp.MustCompile(`\ssrc="([^"]+)"`)
+	moduleImport = regexp.MustCompile(`(?:\bfrom|\bimport\s*\(?)\s*'(https://[^']+)'`)
 )
 
 // scriptAllowed reports whether a script tag with attrs passes the script-src directive of policy.
@@ -640,6 +646,11 @@ func scriptAllowed(policy, nonce, attrs string) bool {
 	if s == nil {
 		return false
 	}
+	return scriptURLAllowed(policy, s[1])
+}
+
+// scriptURLAllowed reports whether policy's script-src allows loading raw.
+func scriptURLAllowed(policy, raw string) bool {
 	var sources []string
 	for _, d := range strings.Split(policy, ";") {
 		if f := strings.Fields(d); len(f) > 0 && f[0] == "script-src" {
@@ -648,9 +659,9 @@ func scriptAllowed(policy, nonce, attrs string) bool {
 	}
 	for _, src := range sources {
 		switch {
-		case src == "'self'" && strings.HasPrefix(s[1], "/") && !strings.HasPrefix(s[1], "//"):
+		case src == "'self'" && strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "//"):
 			return true
-		case strings.HasPrefix(src, "https://") && hostSourceMatches(src, s[1]):
+		case strings.HasPrefix(src, "https://") && hostSourceMatches(src, raw):
 			return true
 		}
 	}
