@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -600,5 +601,23 @@ func TestRouteTagMiddleware(t *testing.T) {
 	}
 	if rr.Header().Get("reporting-endpoints") == "" {
 		t.Error("reporting-endpoints header should be set on every response")
+	}
+}
+
+func TestContentSecurityPolicy(t *testing.T) {
+	h, _, _ := newTestRouter(t)
+	want := regexp.MustCompile(`^` + strings.ReplaceAll(regexp.QuoteMeta(csp), `\$NONCE`, `'nonce-([A-Za-z0-9+/=]+)'`) + `$`)
+	for _, path := range []string{"/", "/view/mysite"} {
+		rr := do(t, h, http.MethodGet, "https://reportd.example.com"+path, nil, "")
+		got := rr.Header().Get("Content-Security-Policy")
+		m := want.FindStringSubmatch(got)
+		if m == nil {
+			t.Errorf("%s: Content-Security-Policy = %q, want %q", path, got, csp)
+			continue
+		}
+		body := rr.Body.String()
+		if n := strings.Count(body, `<script`); n != strings.Count(body, `nonce="`+m[1]+`"`)+strings.Count(body, `<script src="https://`) {
+			t.Errorf("%s: %d script tags, not all carry the nonce or an allowed src", path, n)
+		}
 	}
 }

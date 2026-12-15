@@ -46,6 +46,9 @@ import (
 
 const serverName = "reportd"
 
+// csp covers the dashboard pages; $NONCE is expanded per request by unrolled/secure.
+const csp = "default-src 'none'; script-src 'self' $NONCE https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://unpkg.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://reportd.natwelch.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; report-to default"
+
 var (
 	service = "reportd"
 	log     = logging.Must(logging.NewLogger(service))
@@ -259,16 +262,17 @@ func newRouter(pgDB *gorm.DB, writeReport reportToBQWriter, writeAnalytics analy
 	})
 
 	secureMiddleware := secure.New(secure.Options{
-		SSLRedirect:          false,
-		SSLProxyHeaders:      map[string]string{"X-Forwarded-Proto": "https"},
-		STSSeconds:           63072000,
-		STSIncludeSubdomains: true,
-		STSPreload:           true,
-		FrameDeny:            true,
-		ContentTypeNosniff:   true,
-		BrowserXssFilter:     true,
-		ReferrerPolicy:       "no-referrer",
-		PermissionsPolicy:    "geolocation=(), midi=(), sync-xhr=(), microphone=(), camera=(), magnetometer=(), gyroscope=(), fullscreen=(), payment=(), usb=()",
+		SSLRedirect:           false,
+		SSLProxyHeaders:       map[string]string{"X-Forwarded-Proto": "https"},
+		STSSeconds:            63072000,
+		STSIncludeSubdomains:  true,
+		STSPreload:            true,
+		FrameDeny:             true,
+		ContentTypeNosniff:    true,
+		BrowserXssFilter:      true,
+		ReferrerPolicy:        "no-referrer",
+		PermissionsPolicy:     "geolocation=(), midi=(), sync-xhr=(), microphone=(), camera=(), magnetometer=(), gyroscope=(), fullscreen=(), payment=(), usb=()",
+		ContentSecurityPolicy: csp,
 	})
 	r.Use(secureMiddleware.Handler)
 
@@ -329,9 +333,11 @@ func indexHandler(re *render.Render, pgDB *gorm.DB) http.HandlerFunc {
 		if err := re.HTML(w, http.StatusOK, "index", struct {
 			Services   []string
 			HealthJSON string
+			Nonce      string
 		}{
 			Services:   services,
 			HealthJSON: string(healthJSON),
+			Nonce:      secure.CSPNonce(r.Context()),
 		}); err != nil {
 			l.Errorw("error rendering index", zap.Error(err))
 			http.Error(w, "could not render index", 500)
@@ -353,8 +359,10 @@ func viewHandler(re *render.Render) http.HandlerFunc {
 
 		if err := re.HTML(w, http.StatusOK, "view", struct {
 			Service string
+			Nonce   string
 		}{
 			Service: service,
+			Nonce:   secure.CSPNonce(r.Context()),
 		}); err != nil {
 			l.Errorw("error rendering view", zap.Error(err), "service", service)
 			http.Error(w, "could not render view", 500)
