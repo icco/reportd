@@ -47,7 +47,7 @@ import (
 const serverName = "reportd"
 
 // csp covers the dashboard pages; $NONCE is expanded per request by unrolled/secure.
-const csp = "default-src 'none'; script-src 'self' $NONCE https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://unpkg.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://reportd.natwelch.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; report-to default"
+const csp = "default-src 'none'; script-src 'self' $NONCE https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://unpkg.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://reportd.natwelch.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 var (
 	service = "reportd"
