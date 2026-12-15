@@ -66,6 +66,14 @@ func writeJSON(w http.ResponseWriter, data any) error {
 	return json.NewEncoder(w).Encode(data)
 }
 
+// noStore keeps shared caches from replaying a page and its CSP nonce to other visitors.
+func noStore(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
 // routeTag stamps the chi route pattern onto otelhttp metric labels.
 func routeTag(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -287,8 +295,8 @@ func newRouter(pgDB *gorm.DB, writeReport reportToBQWriter, writeAnalytics analy
 		w.WriteHeader(http.StatusNoContent)
 	})
 
-	r.Get("/", indexHandler(re, pgDB))
-	r.Get("/view/{service}", viewHandler(re))
+	r.With(noStore).Get("/", indexHandler(re, pgDB))
+	r.With(noStore).Get("/view/{service}", viewHandler(re))
 	r.Get("/healthz", healthzHandler())
 
 	r.Options("/report/{service}", corsPreflightHandler())

@@ -610,6 +610,9 @@ func TestContentSecurityPolicy(t *testing.T) {
 	want := regexp.MustCompile(`^` + strings.ReplaceAll(regexp.QuoteMeta(csp), `\$NONCE`, `'nonce-([A-Za-z0-9+/=]+)'`) + `$`)
 	for _, path := range []string{"/", "/view/mysite"} {
 		rr := do(t, h, http.MethodGet, "https://reportd.example.com"+path, nil, "")
+		if cc := rr.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Errorf("%s: Cache-Control = %q, want no-store", path, cc)
+		}
 		got := rr.Header().Get("Content-Security-Policy")
 		m := want.FindStringSubmatch(got)
 		if m == nil {
