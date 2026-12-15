@@ -615,7 +615,7 @@ func TestContentSecurityPolicy(t *testing.T) {
 			t.Errorf("%s: Content-Security-Policy = %q, want %q", path, got, csp)
 			continue
 		}
-		body := rr.Body.String()
+		body := strings.ReplaceAll(rr.Body.String(), "&#43;", "+")
 		if n := strings.Count(body, `<script`); n != strings.Count(body, `nonce="`+m[1]+`"`)+strings.Count(body, `<script src="https://`) {
 			t.Errorf("%s: %d script tags, not all carry the nonce or an allowed src", path, n)
 		}
