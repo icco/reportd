@@ -714,3 +714,63 @@ func TestParseReportDeprecationEmptyNullFields(t *testing.T) {
 		t.Error("message should not be valid when missing")
 	}
 }
+
+func TestParseReportsChromiumBatch(t *testing.T) {
+	body := `[
+		{"age":12,"type":"csp-violation","url":"https://ada.example.com/","user_agent":"Mozilla/5.0 Chrome/131.0.0.0","body":{"blockedURL":"https://cdn.example.net/widget.js","columnNumber":18,"disposition":"enforce","documentURL":"https://ada.example.com/","effectiveDirective":"script-src-elem","lineNumber":4,"originalPolicy":"default-src 'self'","referrer":"","sample":"","sourceFile":"https://ada.example.com/app.js","statusCode":200}},
+		{"age":40,"type":"deprecation","url":"https://ada.example.com/","user_agent":"Mozilla/5.0 Chrome/131.0.0.0","body":{"id":"UnloadHandler","message":"Unload event listeners are deprecated."}}
+	]`
+
+	reports, err := ParseReports(body, "mysite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reports) != 2 {
+		t.Fatalf("expected 2 reports, got %d", len(reports))
+	}
+
+	csp := reports[0]
+	if csp.CSP == nil {
+		t.Fatal("CSP should not be nil")
+	}
+	want := CSPReportBody{
+		DocumentURI:        "https://ada.example.com/",
+		BlockedURI:         "https://cdn.example.net/widget.js",
+		ViolatedDirective:  "script-src-elem",
+		EffectiveDirective: "script-src-elem",
+		OriginalPolicy:     "default-src 'self'",
+		SourceFile:         "https://ada.example.com/app.js",
+		LineNumber:         4,
+		ColumnNumber:       18,
+	}
+	if csp.CSP.Body != want {
+		t.Errorf("CSP body = %+v, want %+v", csp.CSP.Body, want)
+	}
+	if csp.Service.StringVal != "mysite" {
+		t.Errorf("service = %q", csp.Service.StringVal)
+	}
+	if reports[1].ReportType.StringVal != "deprecation" {
+		t.Errorf("second type = %q, want deprecation", reports[1].ReportType.StringVal)
+	}
+}
+
+func TestParseReportsSingleObjectAndErrors(t *testing.T) {
+	reports, err := ParseReports(`{"type":"crash","url":"https://ada.example.com/","body":{"reason":"oom"}}`, "mysite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reports) != 1 || reports[0].Crash == nil {
+		t.Fatalf("expected one crash report, got %+v", reports)
+	}
+
+	reports, err = ParseReports(" [] ", "mysite")
+	if err != nil || len(reports) != 0 {
+		t.Errorf("empty batch: reports=%v err=%v", reports, err)
+	}
+
+	for _, body := range []string{"", "not json", `[{"type":"csp-violation"`, `[{"type":"csp-violation","body":"oops"}]`} {
+		if _, err := ParseReports(body, "mysite"); err == nil {
+			t.Errorf("ParseReports(%q) should fail", body)
+		}
+	}
+}
