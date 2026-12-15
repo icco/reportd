@@ -615,11 +615,13 @@ func postReportingHandler(pgDB *gorm.DB, writeBQ securityReportBQWriter) http.Ha
 		bodyStr := buf.String()
 
 		l.Infow("reporting received", "content-type", contentType, "service", service, "user-agent", r.UserAgent())
-		var reports *reporting.SecurityReport
+		var reports []*reporting.SecurityReport
 		if media == "application/csp-report" {
-			reports, err = reporting.ParseLegacyCSPReport(bodyStr, service)
+			var report *reporting.SecurityReport
+			report, err = reporting.ParseLegacyCSPReport(bodyStr, service)
+			reports = []*reporting.SecurityReport{report}
 		} else {
-			reports, err = reporting.ParseReport(bodyStr, service)
+			reports, err = reporting.ParseReports(bodyStr, service)
 		}
 		if err != nil {
 			l.Errorw("error on parsing reporting data", zap.Error(err), "service", service, "content-type", contentType, "body", bodyStr)
@@ -629,10 +631,18 @@ func postReportingHandler(pgDB *gorm.DB, writeBQ securityReportBQWriter) http.Ha
 
 		l.Infow("reporting parsed", "reports", reports, "service", service, "content-type", contentType, "user-agent", r.UserAgent())
 
-		entry := db.SecurityReportEntryFromReport(reports)
+		if len(reports) == 0 {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+
+		entries := make([]*db.SecurityReportEntry, 0, len(reports))
+		for _, report := range reports {
+			entries = append(entries, db.SecurityReportEntryFromReport(report))
+		}
 		writeCtx, cancel := ingestContext(ctx)
 		defer cancel()
-		if err := pgDB.WithContext(writeCtx).Create(entry).Error; err != nil {
+		if err := pgDB.WithContext(writeCtx).CreateInBatches(entries, 500).Error; err != nil {
 			l.Errorw("error writing reporting to postgres", zap.Error(err), "service", service)
 			http.Error(w, "storage error", 500)
 			return
@@ -641,7 +651,11 @@ func postReportingHandler(pgDB *gorm.DB, writeBQ securityReportBQWriter) http.Ha
 		w.WriteHeader(http.StatusNoContent)
 
 		if writeBQ != nil {
-			go writeBQ(context.WithoutCancel(ctx), reports)
+			go func(ctx context.Context) {
+				for _, report := range reports {
+					writeBQ(ctx, report)
+				}
+			}(context.WithoutCancel(ctx))
 		}
 	}
 }
