@@ -2,6 +2,7 @@
 package reporting
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -205,6 +206,9 @@ func ParseReport(data, srv string) (*SecurityReport, error) {
 		if err := json.Unmarshal([]byte(data), &sr.CSP); err != nil {
 			return nil, err
 		}
+		if err := fillCSPFromReportingBody(data, &sr.CSP.Body); err != nil {
+			return nil, err
+		}
 	case "deprecation":
 		if err := json.Unmarshal([]byte(data), &sr.Deprecation); err != nil {
 			return nil, err
@@ -251,6 +255,78 @@ func ParseReport(data, srv string) (*SecurityReport, error) {
 	}
 
 	return sr, nil
+}
+
+// fillCSPFromReportingBody copies the camelCase fields browsers send in a
+// Reporting API csp-violation body (https://www.w3.org/TR/CSP3/#cspviolationreportbody)
+// into the snake_case fields of b, leaving any already-set values alone.
+func fillCSPFromReportingBody(data string, b *CSPReportBody) error {
+	var wire struct {
+		Body struct {
+			DocumentURL        string `json:"documentURL"`
+			Referrer           string `json:"referrer"`
+			BlockedURL         string `json:"blockedURL"`
+			EffectiveDirective string `json:"effectiveDirective"`
+			OriginalPolicy     string `json:"originalPolicy"`
+			SourceFile         string `json:"sourceFile"`
+			LineNumber         int32  `json:"lineNumber"`
+			ColumnNumber       int32  `json:"columnNumber"`
+			Sample             string `json:"sample"`
+		} `json:"body"`
+	}
+	if err := json.Unmarshal([]byte(data), &wire); err != nil {
+		return err
+	}
+
+	setIfEmpty := func(dst *string, src string) {
+		if *dst == "" {
+			*dst = src
+		}
+	}
+	setIfEmpty(&b.DocumentURI, wire.Body.DocumentURL)
+	setIfEmpty(&b.Referrer, wire.Body.Referrer)
+	setIfEmpty(&b.BlockedURI, wire.Body.BlockedURL)
+	setIfEmpty(&b.EffectiveDirective, wire.Body.EffectiveDirective)
+	setIfEmpty(&b.ViolatedDirective, wire.Body.EffectiveDirective)
+	setIfEmpty(&b.OriginalPolicy, wire.Body.OriginalPolicy)
+	setIfEmpty(&b.SourceFile, wire.Body.SourceFile)
+	setIfEmpty(&b.ScriptSample, wire.Body.Sample)
+	if b.LineNumber == 0 {
+		b.LineNumber = wire.Body.LineNumber
+	}
+	if b.ColumnNumber == 0 {
+		b.ColumnNumber = wire.Body.ColumnNumber
+	}
+	return nil
+}
+
+// ParseReports decodes an application/reports+json body, which browsers
+// send as a JSON array of reports, into one SecurityReport per entry. A
+// bare report object is accepted as a batch of one.
+func ParseReports(data, srv string) ([]*SecurityReport, error) {
+	trimmed := bytes.TrimSpace([]byte(data))
+	if len(trimmed) == 0 || trimmed[0] != '[' {
+		sr, err := ParseReport(data, srv)
+		if err != nil {
+			return nil, err
+		}
+		return []*SecurityReport{sr}, nil
+	}
+
+	var raw []json.RawMessage
+	if err := json.Unmarshal(trimmed, &raw); err != nil {
+		return nil, err
+	}
+
+	reports := make([]*SecurityReport, 0, len(raw))
+	for i, r := range raw {
+		sr, err := ParseReport(string(r), srv)
+		if err != nil {
+			return nil, fmt.Errorf("report %d: %w", i, err)
+		}
+		reports = append(reports, sr)
+	}
+	return reports, nil
 }
 
 // ParseLegacyCSPReport decodes a legacy application/csp-report payload

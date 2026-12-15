@@ -678,3 +678,107 @@ func hostSourceMatches(source, raw string) bool {
 	}
 	return u.Path == s.Path
 }
+
+// chromiumReportsBatch is a Reporting API v1 delivery as Chromium sends it:
+// a JSON array of reports with camelCase body fields.
+const chromiumReportsBatch = `[
+  {
+    "age": 12,
+    "body": {
+      "blockedURL": "https://cdn.example.net/widget.js",
+      "columnNumber": 18,
+      "disposition": "enforce",
+      "documentURL": "https://ada.example.com/",
+      "effectiveDirective": "script-src-elem",
+      "lineNumber": 4,
+      "originalPolicy": "default-src 'self'; report-to csp-endpoint",
+      "referrer": "",
+      "sample": "",
+      "sourceFile": "https://ada.example.com/app.js",
+      "statusCode": 200
+    },
+    "type": "csp-violation",
+    "url": "https://ada.example.com/",
+    "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+  },
+  {
+    "age": 40,
+    "body": {
+      "columnNumber": 9,
+      "id": "UnloadHandler",
+      "lineNumber": 2,
+      "message": "Unload event listeners are deprecated and will be removed.",
+      "sourceFile": "https://ada.example.com/app.js"
+    },
+    "type": "deprecation",
+    "url": "https://ada.example.com/",
+    "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+  }
+]`
+
+func TestPostReportingHandlerChromiumBatch(t *testing.T) {
+	h, pgDB, rec := newTestRouter(t)
+
+	rr := do(t, h, http.MethodPost, "/reporting/svc", strings.NewReader(chromiumReportsBatch), "application/reports+json")
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204, body=%s", rr.Code, rr.Body.String())
+	}
+
+	var entries []db.SecurityReportEntry
+	if err := pgDB.Where("service = ?", "svc").Order("report_type").Find(&entries).Error; err != nil {
+		t.Fatalf("find: %v", err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("expected 2 security report rows, got %d", len(entries))
+	}
+
+	csp := entries[0]
+	if csp.ReportType != "csp-violation" {
+		t.Fatalf("first row type = %q, want csp-violation", csp.ReportType)
+	}
+	if csp.URL != "https://ada.example.com/" {
+		t.Errorf("URL = %q", csp.URL)
+	}
+	if csp.DocumentURI != "https://ada.example.com/" {
+		t.Errorf("DocumentURI = %q", csp.DocumentURI)
+	}
+	if csp.BlockedURI != "https://cdn.example.net/widget.js" {
+		t.Errorf("BlockedURI = %q", csp.BlockedURI)
+	}
+	if csp.EffectiveDirective != "script-src-elem" {
+		t.Errorf("EffectiveDirective = %q", csp.EffectiveDirective)
+	}
+	if csp.SourceFile != "https://ada.example.com/app.js" || csp.LineNumber != 4 || csp.ColumnNumber != 18 {
+		t.Errorf("source = %q:%d:%d", csp.SourceFile, csp.LineNumber, csp.ColumnNumber)
+	}
+	if strings.HasPrefix(csp.RawJSON, "[") {
+		t.Errorf("RawJSON should hold one report, got the batch: %s", csp.RawJSON)
+	}
+
+	if entries[1].ReportType != "deprecation" {
+		t.Errorf("second row type = %q, want deprecation", entries[1].ReportType)
+	}
+
+	for range 2 {
+		if !waitForSignal(rec.doneSecurityRpt) {
+			t.Fatal("expected BQ writer to be invoked once per report")
+		}
+	}
+}
+
+func TestPostReportingHandlerEmptyBatch(t *testing.T) {
+	h, pgDB, _ := newTestRouter(t)
+
+	rr := do(t, h, http.MethodPost, "/reporting/svc", strings.NewReader("[]"), "application/reports+json")
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204, body=%s", rr.Code, rr.Body.String())
+	}
+
+	var count int64
+	if err := pgDB.Model(&db.SecurityReportEntry{}).Count(&count).Error; err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if count != 0 {
+		t.Errorf("expected 0 rows, got %d", count)
+	}
+}
