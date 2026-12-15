@@ -2,6 +2,7 @@
 package reporting
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -251,6 +252,35 @@ func ParseReport(data, srv string) (*SecurityReport, error) {
 	}
 
 	return sr, nil
+}
+
+// ParseReports decodes an application/reports+json body, which browsers
+// send as a JSON array of reports, into one SecurityReport per entry. A
+// bare report object is accepted as a batch of one.
+func ParseReports(data, srv string) ([]*SecurityReport, error) {
+	trimmed := bytes.TrimSpace([]byte(data))
+	if len(trimmed) == 0 || trimmed[0] != '[' {
+		sr, err := ParseReport(data, srv)
+		if err != nil {
+			return nil, err
+		}
+		return []*SecurityReport{sr}, nil
+	}
+
+	var raw []json.RawMessage
+	if err := json.Unmarshal(trimmed, &raw); err != nil {
+		return nil, err
+	}
+
+	reports := make([]*SecurityReport, 0, len(raw))
+	for i, r := range raw {
+		sr, err := ParseReport(string(r), srv)
+		if err != nil {
+			return nil, fmt.Errorf("report %d: %w", i, err)
+		}
+		reports = append(reports, sr)
+	}
+	return reports, nil
 }
 
 // ParseLegacyCSPReport decodes a legacy application/csp-report payload
