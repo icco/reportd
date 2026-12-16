@@ -11,7 +11,7 @@
       body { max-width: 1200px; }
     </style>
 
-    <script type="module">
+    <script type="module" nonce="{{ .Nonce }}">
       import { onCLS, onINP, onLCP, onFCP, onTTFB } from 'https://unpkg.com/web-vitals@5?module';
 
       function sendToAnalytics(metric) {
@@ -168,7 +168,7 @@ Report-To: {"group":"default",
 
     </main>
 
-    <script>
+    <script nonce="{{ .Nonce }}">
       const THRESHOLDS = {
         LCP:  { good: 2500, poor: 4000 },
         CLS:  { good: 0.1,  poor: 0.25 },

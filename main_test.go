@@ -6,7 +6,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -601,6 +603,94 @@ func TestRouteTagMiddleware(t *testing.T) {
 	if rr.Header().Get("reporting-endpoints") == "" {
 		t.Error("reporting-endpoints header should be set on every response")
 	}
+}
+
+func TestContentSecurityPolicy(t *testing.T) {
+	h, _, _ := newTestRouter(t)
+	want := regexp.MustCompile(`^` + strings.ReplaceAll(regexp.QuoteMeta(csp), `\$NONCE`, `'nonce-([A-Za-z0-9+/=]+)'`) + `$`)
+	for _, path := range []string{"/", "/view/mysite"} {
+		rr := do(t, h, http.MethodGet, "https://reportd.example.com"+path, nil, "")
+		if cc := rr.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Errorf("%s: Cache-Control = %q, want no-store", path, cc)
+		}
+		got := rr.Header().Get("Content-Security-Policy")
+		m := want.FindStringSubmatch(got)
+		if m == nil {
+			t.Errorf("%s: Content-Security-Policy = %q, want %q", path, got, csp)
+			continue
+		}
+		body := strings.ReplaceAll(rr.Body.String(), "&#43;", "+")
+		for _, tag := range scriptTag.FindAllStringSubmatch(body, -1) {
+			if !scriptAllowed(got, m[1], tag[1]) {
+				t.Errorf("%s: script %q is not allowed by %q", path, tag[0], got)
+			}
+		}
+		for _, imp := range moduleImport.FindAllStringSubmatch(body, -1) {
+			if !scriptURLAllowed(got, imp[1]) {
+				t.Errorf("%s: module import %q is not allowed by %q", path, imp[1], got)
+			}
+		}
+	}
+}
+
+var (
+	scriptTag    = regexp.MustCompile(`<script([^>]*)>`)
+	scriptNonce  = regexp.MustCompile(`\snonce="([^"]+)"`)
+	scriptSrc    = regexp.MustCompile(`\ssrc="([^"]+)"`)
+	moduleImport = regexp.MustCompile(`(?:\bfrom|\bimport\s*\(?)\s*'(https://[^']+)'`)
+)
+
+// scriptAllowed reports whether a script tag with attrs passes the script-src directive of policy.
+func scriptAllowed(policy, nonce, attrs string) bool {
+	if n := scriptNonce.FindStringSubmatch(attrs); n != nil {
+		return n[1] == nonce
+	}
+	s := scriptSrc.FindStringSubmatch(attrs)
+	if s == nil {
+		return false
+	}
+	return scriptURLAllowed(policy, s[1])
+}
+
+// scriptURLAllowed reports whether policy's script-src allows loading raw.
+func scriptURLAllowed(policy, raw string) bool {
+	var sources []string
+	for _, d := range strings.Split(policy, ";") {
+		if f := strings.Fields(d); len(f) > 0 && f[0] == "script-src" {
+			sources = f[1:]
+		}
+	}
+	for _, src := range sources {
+		switch {
+		case src == "'self'" && strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "//"):
+			return true
+		case strings.HasPrefix(src, "https://") && hostSourceMatches(src, raw):
+			return true
+		}
+	}
+	return false
+}
+
+// hostSourceMatches applies CSP host-source matching: same scheme and host, and a path prefix when the source has a path.
+func hostSourceMatches(source, raw string) bool {
+	s, err := url.Parse(source)
+	if err != nil {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	if u.Scheme != s.Scheme || u.Host != s.Host {
+		return false
+	}
+	if s.Path == "" || s.Path == "/" {
+		return true
+	}
+	if strings.HasSuffix(s.Path, "/") {
+		return strings.HasPrefix(u.Path, s.Path)
+	}
+	return u.Path == s.Path
 }
 
 // chromiumReportsBatch is a Reporting API v1 delivery as Chromium sends it:
