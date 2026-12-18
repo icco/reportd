@@ -352,6 +352,9 @@ func ParseLegacyCSPReport(data, srv string) (*SecurityReport, error) {
 		return nil, err
 	}
 	if wrapper.CSPReport == nil {
+		if isReportingAPIReport(data) {
+			return ParseReport(data, srv)
+		}
 		return nil, fmt.Errorf("missing csp-report key")
 	}
 
@@ -377,6 +380,19 @@ func ParseLegacyCSPReport(data, srv string) (*SecurityReport, error) {
 		Time:       bigquery.NullDateTime{DateTime: civil.DateTimeOf(time.Now()), Valid: true},
 		Service:    bigquery.NullString{StringVal: srv, Valid: true},
 	}, nil
+}
+
+// isReportingAPIReport reports whether data is a single Reporting API
+// report object, which iOS Safari sends under application/csp-report.
+func isReportingAPIReport(data string) bool {
+	var probe struct {
+		Type string          `json:"type"`
+		Body json.RawMessage `json:"body"`
+	}
+	if err := json.Unmarshal([]byte(data), &probe); err != nil {
+		return false
+	}
+	return probe.Type != "" && len(probe.Body) > 0
 }
 
 // WriteReportsToBigQuery streams report into project.dataset.table.

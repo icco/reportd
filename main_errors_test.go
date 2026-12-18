@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -108,6 +110,48 @@ func TestIngestBodyReadErrors(t *testing.T) {
 
 			if rr.Code != http.StatusInternalServerError {
 				t.Errorf("status = %d, want 500 (body=%q)", rr.Code, rr.Body.String())
+			}
+		})
+	}
+}
+
+// timeoutReader fails the way a client that stalls past the server's
+// ReadTimeout does.
+type timeoutReader struct{}
+
+func (timeoutReader) Read([]byte) (int, error) {
+	return 0, &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}
+}
+
+func TestIngestBodyReadTimeouts(t *testing.T) {
+	previousLog := log
+	core, logs := observer.New(zap.WarnLevel)
+	log = zap.New(core).Sugar()
+	t.Cleanup(func() { log = previousLog })
+	h := newRouter(nil, nil, nil, nil)
+
+	for _, tc := range []struct {
+		target      string
+		contentType string
+	}{
+		{"/report/svc", "application/csp-report"},
+		{"/analytics/svc", "application/json"},
+		{"/reporting/svc", "application/reports+json"},
+	} {
+		t.Run(tc.target, func(t *testing.T) {
+			logs.TakeAll()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, tc.target, timeoutReader{})
+			req.Header.Set("Content-Type", tc.contentType)
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, req)
+			if rr.Code != http.StatusRequestTimeout {
+				t.Errorf("status = %d, want 408", rr.Code)
+			}
+			if got := logs.FilterLevelExact(zap.ErrorLevel).Len(); got != 0 {
+				t.Errorf("error logs = %d, want 0", got)
+			}
+			if got := logs.FilterLevelExact(zap.WarnLevel).Len(); got != 1 {
+				t.Errorf("warnings = %d, want 1", got)
 			}
 		})
 	}
