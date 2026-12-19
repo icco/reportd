@@ -643,6 +643,35 @@ func TestParseLegacyCSPReport(t *testing.T) {
 	}
 }
 
+func TestParseLegacyCSPReportReportingAPIBody(t *testing.T) {
+	// iOS Safari 18 sends a single Reporting API report with the legacy content type.
+	body := `{"type":"csp-violation","url":"https://example.com/","body":{"documentURL":"https://example.com/","disposition":"enforce","referrer":"https://example.com/","effectiveDirective":"connect-src","blockedURL":"https://example.com:443/about?_rsc=abc","originalPolicy":"default-src 'none'","statusCode":200,"sample":"","sourceFile":"https://example.com/","lineNumber":0,"columnNumber":1}}`
+
+	data, err := ParseLegacyCSPReport(body, "mysite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data.ReportType.StringVal != "csp-violation" {
+		t.Errorf("expected type 'csp-violation', got %q", data.ReportType.StringVal)
+	}
+	if data.RawJSON != body {
+		t.Error("RawJSON should exactly match the input body")
+	}
+	if data.CSP == nil {
+		t.Fatal("CSP should not be nil")
+	}
+	b := data.CSP.Body
+	if b.DocumentURI != "https://example.com/" {
+		t.Errorf("document_uri = %q", b.DocumentURI)
+	}
+	if b.BlockedURI != "https://example.com:443/about?_rsc=abc" {
+		t.Errorf("blocked_uri = %q", b.BlockedURI)
+	}
+	if b.EffectiveDirective != "connect-src" {
+		t.Errorf("effective_directive = %q", b.EffectiveDirective)
+	}
+}
+
 func TestParseLegacyCSPReportErrors(t *testing.T) {
 	tests := []struct {
 		name    string

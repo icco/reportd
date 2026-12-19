@@ -461,6 +461,11 @@ func handleBodyReadError(w http.ResponseWriter, r *http.Request, service string,
 		http.Error(w, "incomplete request body", http.StatusBadRequest)
 		return
 	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		l.Warnw("request body read timed out", zap.Error(err), "service", service, "content-type", r.Header.Get("Content-Type"))
+		http.Error(w, "request body read timed out", http.StatusRequestTimeout)
+		return
+	}
 	l.Errorw("error reading body", zap.Error(err), "service", service, "content-type", r.Header.Get("Content-Type"))
 	http.Error(w, "uploading error", http.StatusInternalServerError)
 }
